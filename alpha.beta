@@ -1,0 +1,192 @@
+local P, RS, SG, TS, HS, VU = game:GetService("Players"), game:GetService("RunService"), game:GetService("StarterGui"), game:GetService("TeleportService"), game:GetService("HttpService"), game:GetService("VirtualUser")
+local LP = P.LocalPlayer
+local RAW = "https://githubusercontent.com"
+local qTp = (syn and syn.queue_on_teleport) or queue_on_teleport or (fluxus and fluxus.queue_on_teleport)
+local W_NAME, W_ID = "Metrivus Sword", "rbxassetid://126417449344431"
+
+getgenv().EmptyHopCount = getgenv().EmptyHopCount or 0
+getgenv().BlockedServers = getgenv().BlockedServers or {}
+if game.CoreGui:FindFirstChild("MetrivusAutoKill") then game.CoreGui.MetrivusAutoKill:Destroy() end
+LP.Idled:Connect(function() VU:CaptureController() VU:ClickButton2(Vector2.new()) end)
+
+local gui = Instance.new("ScreenGui", game.CoreGui)
+gui.Name, gui.ResetOnSpawn = "MetrivusAutoKill", false
+local main = Instance.new("Frame", gui)
+main.Size, main.Position, main.BackgroundColor3, main.Active, main.Draggable = UDim2.new(0, 255, 0, 88), UDim2.new(0.5, -127, 0.12, 0), Color3.fromRGB(25, 25, 32), true, true
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 8)
+
+local btn = Instance.new("TextButton", main)
+btn.Size, btn.Position, btn.BackgroundColor3 = UDim2.new(0.92, 0, 0, 36), UDim2.new(0.04, 0, 0, 8), Color3.fromRGB(40, 52, 45)
+btn.Text, btn.TextColor3, btn.TextSize, btn.Font = "Auto Kill Metrivus: ĐANG BẬT", Color3.fromRGB(100, 255, 130), 12, Enum.Font.GothamBold
+Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+
+local lbl = Instance.new("TextLabel", main)
+lbl.Size, lbl.Position, lbl.BackgroundTransparency = UDim2.new(0.92, 0, 0, 30), UDim2.new(0.04, 0, 0, 48), 1
+lbl.Text, lbl.TextColor3, lbl.TextSize, lbl.Font = "Đang kiểm tra Metrivus Sword...", Color3.fromRGB(210, 210, 210), 11, Enum.Font.Gotham
+
+local active, tpLock, missTime, curId, startT, skip, stuckStart = true, false, 0, nil, 0, {}, nil
+pcall(function() SG:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false) end)
+
+-- Có người mới vào phòng -> Đặt lại thời gian chờ 1p15s (75s)
+P.PlayerAdded:Connect(function(plr)
+    if plr ~= LP and stuckStart then
+        stuckStart = os.clock()
+    end
+end)
+
+btn.MouseButton1Click:Connect(function()
+    active = not active
+    btn.Text = active and "Auto Kill Metrivus: ĐANG BẬT" or "Auto Kill Metrivus: ĐÃ TẮT"
+    btn.TextColor3 = active and Color3.fromRGB(100, 255, 130) or Color3.fromRGB(255, 100, 100)
+    pcall(function() SG:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, not active) end)
+end)
+
+local function queueNext()
+    if not qTp then return end
+    local blockedList = {}
+    for id, _ in pairs(getgenv().BlockedServers) do table.insert(blockedList, string.format('["%s"]=true', id)) end
+    local code = string.format('getgenv().EmptyHopCount=%d; getgenv().BlockedServers={%s}; loadstring(game:HttpGet("%s"))()', getgenv().EmptyHopCount, table.concat(blockedList, ","), RAW)
+    pcall(function() qTp(code) end)
+end
+
+local function rejoinOld(msg)
+    if tpLock then return end
+    tpLock, lbl.Text = true, msg or "Đang vào lại phòng cũ..."
+    queueNext()
+    task.wait(0.5)
+    TS:TeleportToPlaceInstance(game.PlaceId, game.JobId, LP)
+end
+
+local function hopNew(isEmpty, blockCurrent)
+    if tpLock then return end
+    tpLock = true
+    if blockCurrent and game.JobId ~= "" then getgenv().BlockedServers[game.JobId] = true end
+    getgenv().EmptyHopCount = isEmpty and (getgenv().EmptyHopCount + 1) or 0
+    local crowded = (getgenv().EmptyHopCount >= 3)
+    if crowded then getgenv().EmptyHopCount = 0 lbl.Text = "Trống 3 lần! Tìm server đông..."
+    else lbl.Text = blockCurrent and "Né server hack! Đang đổi phòng..." or string.format("Tìm server mới (Trống: %d/3)...", getgenv().EmptyHopCount) end
+    queueNext()
+
+    local order = crowded and "Desc" or "Asc"
+    local ok, res = pcall(function() return HS:JSONDecode(game:HttpGet("https://roblox.com" .. game.PlaceId .. "/servers/Public?sortOrder=" .. order .. "&limit=100")) end)
+    if ok and res and res.data then
+        local list = {}
+        for _, s in ipairs(res.data) do
+            if s.id ~= game.JobId and not getgenv().BlockedServers[s.id] and s.playing and s.playing > 0 and s.playing < s.maxPlayers then
+                table.insert(list, s)
+            end
+        end
+        if #list > 0 then
+            local pick = list[math.random(1, math.min(#list, 10))]
+            lbl.Text = "Đang vào phòng (" .. pick.playing .. " người)..."
+            TS:TeleportToPlaceInstance(game.PlaceId, pick.id, LP)
+            return
+        end
+    end
+    TS:Teleport(game.PlaceId, LP)
+end
+
+local function isSword(t) return t and t:IsA("Tool") and (t.Name == W_NAME or tostring(t.TextureId) == W_ID) end
+local function hasSword() local eq = LP.Character and LP.Character:FindFirstChildOfClass("Tool") return isSword(eq), eq end
+
+local function getTarget()
+    local myHrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not myHrp then return nil, nil, 0, nil, false end
+    local bestC, bestP, minD, alive, cands = nil, nil, math.huge, 0, {}
+    for _, p in ipairs(P:GetPlayers()) do
+        if p ~= LP and p.Character then
+            local h, r = p.Character:FindFirstChildOfClass("Humanoid"), p.Character:FindFirstChild("HumanoidRootPart")
+            if h and r and h.Health > 0 then
+                alive = alive + 1
+                if not skip[p.UserId] then table.insert(cands, { p = p, c = p.Character, r = r }) end
+            end
+        end
+    end
+    local onlySkippedLeft = (#cands == 0 and alive > 0)
+    if onlySkippedLeft then
+        skip = {}
+        for _, p in ipairs(P:GetPlayers()) do
+            if p ~= LP and p.Character then
+                local h, r = p.Character:FindFirstChildOfClass("Humanoid"), p.Character:FindFirstChild("HumanoidRootPart")
+                if h and r and h.Health > 0 then table.insert(cands, { p = p, c = p.Character, r = r }) end
+            end
+        end
+    end
+    for _, v in ipairs(cands) do
+        local d = (v.r.Position - myHrp.Position).Magnitude
+        if d < minD then minD, bestC, bestP = d, v.c, v.p end
+    end
+    return bestC, bestC and bestC:FindFirstChild("HumanoidRootPart"), alive, bestP, onlySkippedLeft
+end
+
+task.spawn(function()
+    while true do
+        local dt = task.wait(0.25)
+        if not active or tpLock then continue end
+        pcall(function() if SG:GetCoreGuiEnabled(Enum.CoreGuiType.Backpack) then SG:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, false) end end)
+        local c = LP.Character
+        local h = c and c:FindFirstChildOfClass("Humanoid")
+        if not c or not h then continue end
+        if h.Health <= 0 then rejoinOld("Bạn đã bị giết! Đang vào lại phòng...") continue end
+        if hasSword() then missTime = 0
+        else
+            local found, bp = false, LP:FindFirstChild("Backpack")
+            if bp then for _, it in ipairs(bp:GetChildren()) do if isSword(it) then found = true h:EquipTool(it) break end end end
+            if found then missTime = 0
+            else
+                missTime = missTime + dt
+                lbl.Text = string.format("Chưa thấy kiếm! Đợi %.1f/10s...", missTime)
+                if missTime >= 10 then rejoinOld("Lỗi không thấy đồ sau 10s! Đang Rejoin...") end
+            end
+        end
+    end
+end)
+
+RS.RenderStepped:Connect(function()
+    if not active or tpLock or not hasSword() then return end
+    local myHrp = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not myHrp then return end
+    local tC, tH, alive, tP, onlySkipped = getTarget()
+    if tC and tH and tP then
+        getgenv().EmptyHopCount = 0
+        if onlySkipped and not stuckStart then stuckStart = os.clock() end
+        if curId ~= tP.UserId then curId, startT = tP.UserId, os.clock() end
+        local el = os.clock() - startT
+        if el >= 15 then
+            skip[tP.UserId], curId = true, nil
+            if not stuckStart then stuckStart = os.clock() end
+            lbl.Text = "Quá 15s không chết! Đổi mục tiêu..."
+            return
+        end
+        if stuckStart then
+            local left = math.max(0, 75 - (os.clock() - stuckStart))
+            lbl.Text = string.format("Chém: %s | Thoát phòng hack sau: %.0fs", tC.Name, left)
+        else
+            lbl.Text = string.format("Chém: %s (%.0fs/15s) | Sống: %d", tC.Name, el, alive)
+        end
+        myHrp.AssemblyLinearVelocity = Vector3.zero
+        myHrp.CFrame = CFrame.lookAt(tH.Position - (tH.CFrame.LookVector * 3.2), tH.Position)
+    else curId = nil end
+end)
+
+task.spawn(function() while task.wait(0.05) do if active and not tpLock then local ok, t = hasSword() if ok and t and getTarget() then pcall(function() t:Activate() end) end end end end)
+task.spawn(function()
+    task.wait(4)
+    while task.wait(1) do
+        if active and not tpLock then
+            local _, _, alive = getTarget()
+            if stuckStart and (os.clock() - stuckStart >= 75) then
+                hopNew(false, true)
+            elseif (#P:GetPlayers() - 1) == 0 then
+                lbl.Text = "Phòng không có người! Đang đổi phòng..."
+                task.wait(1.5)
+                if (#P:GetPlayers() - 1) == 0 and active then hopNew(true, false) end
+            elseif alive == 0 then
+                lbl.Text = "Cả map đã chết hết! Đợi 2s kiểm tra..."
+                task.wait(2)
+                local _, _, re = getTarget()
+                if re == 0 and active then hopNew(false, false) end
+            end
+        end
+    end
+end)
